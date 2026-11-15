@@ -1,5 +1,5 @@
-// Katılım ve kayıt istekleri Supabase Edge Function üzerinden yürütülür.
+// Çalışan Supabase projesi; bu dal henüz yayımlanmamıştır.
 window.TARIHIZ_CONFIG = {
-  preview: false,
-  apiBase: 'https://mbfhtoduylwxiujbwgup.supabase.co/functions/v1/tarihiz-api'
+ apiBase: 'https://akfkogdwfcpuyoksiuia.supabase.co/functions/v1/super-worker',
+ feedbackFormUrl: 'https://forms.gle/6Lq6VD2SU8MMCKp26'
 };
