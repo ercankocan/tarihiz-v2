@@ -66,25 +66,46 @@ function frame(active=false) {
 function home() {
   frame();
   $('#screen').innerHTML='<section class="welcome"><h1>Tarihteki her iz bir şey anlatır.<br>Peki, neyi kanıtlar?</h1><p class="lead">Tarihsel kaynakları sorgula, yorumla, yapay zekâ rehberliğinde yeniden değerlendir.</p><button class="primary" id="start">Sorgulamaya Başla</button></section>';
-  $('#start').onclick=login;
+  $('#start').onclick=()=>run(startSession);
 }
-function login() {
-  $('#screen').innerHTML='<form class="center-card"><label for="code">Katılım kodun</label><input id="code" autocomplete="off" required maxlength="80"><button class="primary">Giriş Yap</button></form>';
-  $('#code').focus();
-  $('#screen form').onsubmit=event=>{
-    event.preventDefault();
-    run(async ()=>{
-      const result=await request('/session',{code:$('#code').value});
-      token=result.token;
-      showTopics(result.topics);
-    });
-  };
+function storageKey() { return 'tarihiz-anonymous:'+window.TARIHIZ_CONFIG.apiBase; }
+async function startSession() {
+  let resumeKey;
+  try {
+    resumeKey=localStorage.getItem(storageKey());
+    if (!resumeKey) {
+      resumeKey=Array.from(crypto.getRandomValues(new Uint8Array(32)),n=>n.toString(16).padStart(2,'0')).join('');
+      localStorage.setItem(storageKey(),resumeKey);
+      if (localStorage.getItem(storageKey())!==resumeKey) throw Error();
+    }
+  } catch { throw Error('Çalışmanı koruyabilmek için tarayıcı depolamasına izin verip yeniden dene.'); }
+  const result=await request('/anonymous-session',{resumeKey});
+  token=result.token;
+  showTopics(result.topics);
 }
-function showTopics(topics) {
+function newParticipant() {
+  if (!window.confirm('Bu cihazdaki oturum kapatılacak. Sonraki öğrenci yeni bir çalışmaya başlayacak. Devam edilsin mi?')) return;
+  return run(async()=>{
+    await request('/logout',{});
+    localStorage.removeItem(storageKey());
+    token='';work=null;home();
+  });
+}
+function allDone(topics) { return topics.length>0 && topics.every(t=>t.stage==='done'); }
+function showCompletion(topics) {
+  if (!allDone(topics)) return showTopics(topics);
+  work=null;frame();
+  $('#screen').innerHTML=`<section class="center-card"><h1>Sorgulamayı Tamamladın</h1><p>Araştırmamıza destek olduğun için teşekkür ederiz. Lütfen düşüncelerini bizimle paylaş.</p>${survey(topics)}<button id="review">Çalışmalarımı Görüntüle</button><button id="newParticipant">Oturumu Kapat / Yeni Katılımcı</button></section>`;
+  $('#review').onclick=()=>showTopics(topics,true);
+  $('#newParticipant').onclick=newParticipant;
+}
+function showTopics(topics,review=false) {
+  if (!review && allDone(topics)) return showCompletion(topics);
   work=null;
   frame();
   $('#screen').innerHTML=`<section class="full-panel"><div class="pane-header"><h1>Konu Başlıkları</h1></div><div class="pane-body topic-list">${topics.map((t,i)=>
-    `<button data-topic="${esc(t.id)}"><strong>${i+1}. ${esc(t.title)}</strong><small>${t.demo?'Demo · ':''}${!t.stage?'Başlanmadı':t.stage==='done'?'Tamamlandı':'Devam Ediyor'}</small></button>`).join('') || '<p>Henüz konu eklenmedi.</p>'}${survey(topics)}</div></section>`;
+    `<button data-topic="${esc(t.id)}"><strong>${i+1}. ${esc(t.title)}</strong><small>${t.demo?'Demo · ':''}${!t.stage?'Başlanmadı':t.stage==='done'?'Tamamlandı':'Devam Ediyor'}</small></button>`).join('') || '<p>Henüz konu eklenmedi.</p>'}<button id="newParticipant">Oturumu Kapat / Yeni Katılımcı</button></div></section>`;
+  $('#newParticipant').onclick=newParticipant;
   document.querySelectorAll('[data-topic]').forEach(button=>button.onclick=()=>run(async ()=>{
     const selected=button.dataset.topic;
     const opened=await request('/works',{topic_id:selected});
@@ -95,7 +116,7 @@ function showTopics(topics) {
     selectedSource=0;
     mobilePane=work.state.stage==='source'?'source':'evaluation';
     draw();
-    await updateSummarySurvey();
+
   }));
 }
 function sourceHTML(source, topicTitle = '') {
@@ -158,7 +179,7 @@ function editor(label) {
 async function updateSummarySurvey() {
   if (work?.state.stage!=='done') return;
   const topics=await request('/topics');
-  $('#summarySurvey').innerHTML=survey(topics);
+  if (allDone(topics)) showCompletion(topics);
 }
 function survey(topics) {
   if (!topics.length || !topics.every(t=>t.stage==='done')) return '';
@@ -174,7 +195,7 @@ function activityBody() {
   const s=work.state;
   if(s.stage==='source') return button('examine','İlk Değerlendirmeye Geç');
   if(s.stage==='initial' || s.stage==='final') return editor(work.activity_snapshot.question)+button(s.stage,s.stage==='initial'?'İlk Yanıtımı Gönder':'Çalışmayı Tamamla');
-  if(s.stage==='done') return `<h3>İlk değerlendirmem</h3><p>${esc(s.initial.text)}</p><details><summary>Sorgulama konuşması</summary>${transcript()}</details><h3>Son değerlendirmem</h3><p>${esc(s.final.text)}</p><p>Araştırmamıza destek olduğunuz için teşekkür ederiz.</p><div id="summarySurvey"></div>`;
+  if(s.stage==='done') return `<h3>İlk değerlendirmem</h3><p>${esc(s.initial.text)}</p><details><summary>Sorgulama konuşması</summary>${transcript()}</details><h3>Son değerlendirmem</h3><p>${esc(s.final.text)}</p><p>Bu etkinlik tamamlandı.</p>`;
   const waiting=s.messages.at(-1)?.role==='assistant';
   return transcript()+(waiting?editor('Soruya yanıtın')+button('reply','Yanıtımı Gönder'):button('ask',s.messages.length?'Yanıtıma Geri Bildirim Al':'Sorgulamaya Başla'))+
     (s.suggestFinish?'<p>Son değerlendirmene geçebilirsin.</p>':'')+
@@ -243,4 +264,4 @@ $('#closeViewer').onclick=()=>$('#imageViewer').close();
 $('#imageScale').oninput=e=>$('#largeSource').style.width=e.target.value+'%';
 $('#closeAbout').onclick=()=>$('#aboutDialog').close();
 home();
-
+try { if (localStorage.getItem(storageKey())) run(startSession); } catch {}

@@ -20,7 +20,7 @@ test('Konu seçimi, kaynak, bekleme göstergesi ve sohbet konumunun korunması',
     matchMedia:()=>({matches:true}),setInterval(){},clearTimeout,URL,window:{TARIHIZ_CONFIG:{apiBase:'https://test.invalid'}},
     async fetch(url,opts) {
       const input=JSON.parse(opts.body);
-      if(url.endsWith('/session')) return Response.json({token:'t',topics:[{title:'Esnaf',id:'B',stage:'chat'}]});
+      if(url.endsWith('/anonymous-session')) return Response.json({token:'t',topics:[{title:'Esnaf',id:'B',stage:'chat'}]});
       if(url.endsWith('/works')) {assert.equal(input.topic_id,'B');return Response.json(work);}
       if(input.action==='reply') {work.state.messages.push({role:'student',text:input.text});return Response.json(work);}
       assert.equal(input.action,'ask');
@@ -28,8 +28,10 @@ test('Konu seçimi, kaynak, bekleme göstergesi ve sohbet konumunun korunması',
       work.state.messages.push({role:'assistant',feedback:'Bir fark belirttin.',text:'Hangi kanıt?'});return Response.json(work);
     }};
   vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../app.js'),'utf8'),context);
-  element('#start').onclick();element('#code').value='test-code';
-  element('#screen form').onsubmit({preventDefault(){}});
+  const saved=new Map();
+  context.localStorage={getItem:k=>saved.get(k),setItem:(k,v)=>saved.set(k,v)};
+  context.crypto=require('node:crypto').webcrypto;
+  await element('#start').onclick();
   await new Promise(setImmediate);
   assert.match(element('#screen').innerHTML,/Konu Başlıkları.*Devam Ediyor/s);
   await topicButton.onclick();
@@ -72,14 +74,16 @@ test('İki konu kartı farklı kayıt ve kaynak açar; anket tüm mevcut konular
   vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../app.js'),'utf8'),ctx);
   ctx.showTopics(rows);
   await buttons[0].onclick();assert.match(element('#screen').innerHTML,/Bir yolcunun günlüğü/);
-  assert.equal(element('#summarySurvey').innerHTML,'');
+  assert.doesNotMatch(element('#screen').innerHTML,/Ankete Katıl/);
   await element('#topics').onclick();await buttons[1].onclick();
   assert.match(element('#screen').innerHTML,/Bir esnafın mektubu/);
   assert.equal(element('#researchText').textContent,'Esnafın gündelik yaşamı?');
   assert.match(element('#steps').innerHTML,/class="step active" aria-current="step"/);
   rows[1].stage='done';await element('#topics').onclick();
   assert.match(element('#screen').innerHTML,/Ankete Katıl/);
-  await buttons[1].onclick();assert.match(element('#summarySurvey').innerHTML,/Ankete Katıl/);
+  assert.match(element('#screen').innerHTML,/Sorgulamayı Tamamladın/);
+  element('#review').onclick();assert.doesNotMatch(element('#screen').innerHTML,/Ankete Katıl/);
+  await buttons[1].onclick();assert.doesNotMatch(element('#screen').innerHTML,/Ankete Katıl/);
   rows.push({id:'C',title:'Yeni konu',stage:null});await element('#topics').onclick();
   assert.doesNotMatch(element('#screen').innerHTML,/Ankete Katıl/);
   assert.equal(ctx.survey([]),'');
@@ -128,4 +132,32 @@ test('Rize metni ve ayrı künyesi görünür; başlıklar numaralanır',()=>{
  const topics=require('../pilot-konular-taslak.json').konular.slice().sort((a,b)=>a.sort_order-b.sort_order);
  ctx.showTopics(topics);assert.match(el('#screen').innerHTML,/1\. Göbeklitepe/);assert.match(el('#screen').innerHTML,/5\. Rize/);
  const html=ctx.sourceHTML(topics[4].sources[0]);assert.match(html,/Minibüs Yerine Kamyon/);assert.match(html,/Pazartesi ve Cuma/);assert.match(html,/26 Ağustos 2024/);assert.match(html,/Çekim tarihi/);
+});
+
+test('Tarayıcı oturumu yenilenir, son yanıtta tamamlanma açılır, yeni katılımcı ayrılır',async()=>{
+ const nodes=new Map(),saved=new Map();
+ const el=q=>{if(!nodes.has(q))nodes.set(q,{dataset:{},value:'',scrollTop:0,classList:{toggle(){}},querySelectorAll(){return []},setAttribute(){},removeAttribute(){}});return nodes.get(q);};
+ const action={dataset:{action:'final'}},topic={dataset:{topic:'T'}};
+ const rows=[{id:'T',title:'Konu',stage:'final'}];let sessions=0,logouts=0;
+ const ctx={document:{querySelector:el,querySelectorAll:q=>q==='[data-action]'?[action]:q==='[data-topic]'?[topic]:[]},URL,crypto:require('node:crypto').webcrypto,
+ localStorage:{getItem:k=>saved.get(k),setItem:(k,v)=>saved.set(k,v),removeItem:k=>saved.delete(k)},clearTimeout,setInterval(){},matchMedia:()=>({matches:true}),
+ window:{confirm:()=>true,TARIHIZ_CONFIG:{apiBase:'https://test.invalid',feedbackFormUrl:'https://forms.gle/test'}},
+ fetch:async(url,opts)=>{
+ if(url.endsWith('/anonymous-session')) {sessions++;return Response.json({token:'token',topics:rows});}
+ if(url.endsWith('/logout')){logouts++;return Response.json({status:'ok'});}
+ if(url.endsWith('/topics'))return Response.json(rows);
+ if(JSON.parse(opts.body).action==='final')rows[0].stage='done';
+ return Response.json({id:'W',topic_id:'T',revision:0,activity_snapshot:{id:'T',title:'Konu',question:'Soru?',sources:[{title:'Belge',text:'İçerik'}]},state:{stage:rows[0].stage,draft:'',messages:[],initial:{text:'ilk'},final:{text:'son'}}});
+ }};
+ const code=fs.readFileSync(path.join(__dirname,'../app.js'),'utf8');vm.runInNewContext(code,ctx);
+ await el('#start').onclick();const credential=[...saved.values()][0];assert.equal(credential.length,64);
+ assert.doesNotMatch(el('#screen').innerHTML,/Ankete Katıl|Katılım kodun/);
+ await topic.onclick();el('#response').value='son';await action.onclick();
+ assert.match(el('#screen').innerHTML,/Sorgulamayı Tamamladın/);assert.match(el('#screen').innerHTML,/Ankete Katıl/);
+ // Fresh JS runtime, same localStorage: automatic resume to completion, without code input.
+ const renewed={...ctx};vm.runInNewContext(code,renewed);await new Promise(setImmediate);
+ assert.equal(sessions,2);assert.equal([...saved.values()][0],credential);
+ assert.match(el('#screen').innerHTML,/Sorgulamayı Tamamladın/);
+ await el('#newParticipant').onclick();assert.equal(logouts,1);assert.equal(saved.size,0);
+ await el('#start').onclick();assert.notEqual([...saved.values()][0],credential);
 });

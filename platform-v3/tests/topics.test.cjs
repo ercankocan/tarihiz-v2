@@ -7,7 +7,7 @@ const path = require('node:path');
 
 // Runs the actual HTTP handler. Only the PostgREST and Gemini network boundaries are replaced.
 function sandbox() {
-  const env={CODE_PEPPER:'isolated-test',SUPABASE_URL:'https://db.invalid',SUPABASE_SERVICE_ROLE_KEY:'test',GEMINI_API_KEY:'test'};
+  const env={ANONYMOUS_ENTRY_ENABLED:'true',CODE_PEPPER:'isolated-test',SUPABASE_URL:'https://db.invalid',SUPABASE_SERVICE_ROLE_KEY:'test',GEMINI_API_KEY:'test'};
   const hash=code=>createHmac('sha256',env.CODE_PEPPER).update(code).digest('hex');
   const topics=[],works=[],sessions=[],prompts=[];
   const participants=['student1','student2'].map(code=>({id:randomUUID(),active:true,code_hash:hash(code)}));
@@ -33,7 +33,9 @@ function sandbox() {
     }));
     if(table===topics && url.searchParams.get('order')==='sort_order.asc,title.asc,id.asc') matches.sort((a,b)=>(a.sort_order??1000)-(b.sort_order??1000)||a.title.localeCompare(b.title)||a.id.localeCompare(b.id));
     if(opts.method==='PATCH') matches.forEach(row=>Object.assign(row,body));
+    if(opts.method==='DELETE') { for (const row of matches) table.splice(table.indexOf(row),1);return Response.json(matches); }
     if(opts.method==='POST') {
+      if(table===participants && participants.some(p=>p.code_hash===body.code_hash)) return Response.json([]);
       if(table!==works || !works.some(w=>w.topic_id===body.topic_id && w.participant_id===body.participant_id))
         table.push({id:randomUUID(),revision:0,created_at:new Date().toISOString(),...body});
       return Response.json([]);
@@ -51,7 +53,7 @@ function sandbox() {
     }));
     const result=await response.json(); assert.equal(response.status,status,JSON.stringify(result)); return result;
   }
-  return {api,add,topics,works,prompts};
+  return {api,add,topics,works,prompts,participants,sessions,env};
 }
 test('Anonim öğrenci ve konu akışı',async t=>{
   const {api,add,works,prompts}=sandbox();
@@ -155,4 +157,27 @@ test('Pilot kataloğu, SQL ve eski kayıtların korunması', async()=>{
   works.push({id:randomUUID(),participant_id:works[0].participant_id,topic_id:legacy.id});
   await api('/works',session.token,{topic_id:legacy.id},404);
   assert.equal(works.length,pilots.length+1);
+});
+
+test('Kodsuz oturum aynı kimliğe döner; farklı tarayıcı ayrılır ve eski kayıtlar korunur',async()=>{
+ const {api,add,works,participants,sessions,env}=sandbox();const t=add('Konu');
+ const a=await api('/anonymous-session',null,{resumeKey:'a'.repeat(64)});
+ const w=await api('/works',a.token,{topic_id:t.id});
+ await api('/works/'+w.id,a.token,{action:'examine',revision:0});
+ const b=await api('/anonymous-session',null,{resumeKey:'a'.repeat(64)});
+ assert.notEqual(a.token,b.token);assert.equal(participants.length,3);
+ const resumed=await api('/works',b.token,{topic_id:t.id});assert.equal(resumed.id,w.id);assert.equal(resumed.state.stage,'initial');
+ const c=await api('/anonymous-session',null,{resumeKey:'b'.repeat(64)});
+ const other=await api('/works',c.token,{topic_id:t.id});assert.notEqual(other.participant_id,w.participant_id);
+ await api('/works/'+w.id,c.token,{action:'initial',revision:1,text:'x'},404);
+ await api('/anonymous-session',null,{resumeKey:'short'},422);
+ await api('/logout',b.token,{});await api('/topics',b.token,null,401);assert.equal(works.length,2);
+ // Expired session can be renewed with the same private browser credential.
+ sessions.find(s=>s.participant_id===w.participant_id).expires_at='2000-01-01T00:00:00Z';
+ const renewed=await api('/anonymous-session',null,{resumeKey:'a'.repeat(64)});
+ assert.equal((await api('/works',renewed.token,{topic_id:t.id})).id,w.id);
+ participants.find(p=>p.id===w.participant_id).active=false;
+ await api('/anonymous-session',null,{resumeKey:'a'.repeat(64)},403);
+ env.ANONYMOUS_ENTRY_ENABLED='false';await api('/anonymous-session',null,{resumeKey:'c'.repeat(64)},503);
+ assert.equal(participants.length,4);
 });

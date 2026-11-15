@@ -29,12 +29,12 @@ async function budget(key, limit, seconds) {
 }
 async function participant(request) {
   const auth = request.headers.get('Authorization') || '';
-  requireCondition(/^Bearer [A-Za-z0-9_-]{32,100}$/.test(auth), 'Katılım koduyla yeniden giriş yap.',401);
+  requireCondition(/^Bearer [A-Za-z0-9_-]{32,100}$/.test(auth), 'Oturumunu yeniden aç.',401);
   const rows = await database('GET','tarihiz_sessions',{token_hash:'eq.'+await digest(auth.slice(7)),expires_at:'gt.'+new Date().toISOString(),select:'participant_id',limit:1});
   requireCondition(rows.length, 'Oturum süresi doldu. Yeniden giriş yap.',401);
   const id = rows[0].participant_id;
   const active = await database('GET','tarihiz_participants',{id:'eq.'+id,active:'eq.true',select:'id',limit:1});
-  requireCondition(active.length, 'Katılım kodu etkin değil.',401);
+  requireCondition(active.length, 'Bu katılımcı oturumu etkin değil.',401);
   await budget('session:'+id,180,60);
   return id;
 }
@@ -175,6 +175,27 @@ async function route(request, path) {
     try { body=JSON.parse(raw||'{}'); } catch { throw new HttpError(400,'Geçerli JSON gönder.'); }
     requireCondition(body&&typeof body==='object'&&!Array.isArray(body),'Geçerli JSON nesnesi gönder.',400);
   }
+  if (path==='/anonymous-session' && method==='POST') {
+    requireCondition(Deno.env.get('ANONYMOUS_ENTRY_ENABLED')==='true','Yeni katılımcı girişi henüz açılmadı.',503);
+    requireCondition(typeof body.resumeKey==='string' && /^[a-f0-9]{64}$/.test(body.resumeKey),'Geçerli oturum bilgisi gerekli.');
+    const hash=await digest('anonymous:'+body.resumeKey);
+    const ip=request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || 'unknown';
+    // One school may share an IP; allow a classroom to start together.
+    await budget('anonymous-ip:'+ip,120,300);
+    await budget('anonymous-key:'+hash,20,300);
+    let rows=await database('GET','tarihiz_participants',{code_hash:'eq.'+hash,limit:1});
+    if (!rows.length) {
+      const id=crypto.randomUUID();
+      await database('POST','tarihiz_participants',{on_conflict:'code_hash'},
+        {id,code_hash:hash,label:'Anonim-'+id,active:true},'resolution=ignore-duplicates,return=representation');
+      rows=await database('GET','tarihiz_participants',{code_hash:'eq.'+hash,limit:1});
+    }
+    requireCondition(rows.length && rows[0].active,'Bu katılımcı oturumu etkin değil.',403);
+    const id=rows[0].id;
+    const token=Array.from(crypto.getRandomValues(new Uint8Array(32)),n=>n.toString(16).padStart(2,'0')).join('');
+    await database('POST','tarihiz_sessions',{}, {token_hash:await digest(token),participant_id:id,expires_at:new Date(Date.now()+21600000).toISOString()});
+    return {token,topics:await topics(id)};
+  }
   if ((path==='/session'||path==='/')&&method==='POST') {
     requireCondition(typeof body.code==='string'&&body.code.trim().length>=8&&body.code.length<=80,'Katılım kodunu kontrol et.');
     const ip = request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || 'unknown';
@@ -188,6 +209,10 @@ async function route(request, path) {
     return {token,topics:await topics(id)};
   }
   const owner=await participant(request);
+  if (method==='POST' && path==='/logout') {
+    await database('DELETE','tarihiz_sessions',{token_hash:'eq.'+await digest(request.headers.get('Authorization').slice(7))},undefined,'return=representation');
+    return {status:'ok'};
+  }
   if (method==='GET' && path==='/topics') return topics(owner);
   if (method==='POST' && path==='/works') return openTopic(owner,body.topic_id);
   const match=path.match(/^\/works\/([a-f0-9-]{36})$/i);

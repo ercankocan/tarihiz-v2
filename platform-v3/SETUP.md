@@ -1,14 +1,16 @@
 # Tarihİz · Konu Başlıkları
 
-Öğrenci aynı katılım koduyla giriş yapar, konu başlığını seçer ve kaynağı inceler. İlk yanıt gönderildikten sonra kilitlenir. Gemini soruları ve öğrenci yanıtları ayrı zaman damgalarıyla tutulur. Bir soruyu yanıtladıktan sonra öğrenci son değerlendirmeye geçebilir. Tamamlanmış bir konu yalnızca okunabilir. Yazı alanları kısa bir duraklamadan sonra taslak olarak kaydedilir.
+Öğrenci kod veya e-posta girmeden anonim oturum açar, konu başlığını seçer ve kaynağı inceler. İlk yanıt gönderildikten sonra kilitlenir. Gemini soruları ve öğrenci yanıtları ayrı zaman damgalarıyla tutulur. Bir soruyu yanıtladıktan sonra öğrenci son değerlendirmeye geçebilir. Tamamlanmış bir konu yalnızca okunabilir. Yazı alanları kısa bir duraklamadan sonra taslak olarak kaydedilir.
 
-## Ayrı test ortamında kurulum
+Güncel çalışan projede kodsuz girişe geçiş için [ANONIM_GIRIS_KURULUM.md](ANONIM_GIRIS_KURULUM.md) adımlarını izleyin. Aşağıdaki bölüm ilk veritabanı kurulumuna aittir; çalışan projede SQL dosyalarını tekrar çalıştırmayın.
+
+## Ayrı test ortamında ilk kurulum
 
 1. Boş bir test Supabase projesinde SQL Editor ile `supabase/schema.sql` çalıştırın. Önceki şemayı içeren bir test projesinde **yalnız** `supabase/migrations/001_topics.sql` kullanın. Yeni tablolar `tarihiz_topics` ve `tarihiz_topic_works`. Eski çalışmalar kendi tablosunda kalır.
 2. Aşağıdaki pilot SQL dosyasını uygulayın.
-3. Test projesinin Edge Secrets alanında `GEMINI_API_KEY`, `GEMINI_MODEL`, `CODE_PEPPER` ve arayüzün origin değerini içeren `ALLOWED_ORIGINS` ayarlayın. Oturum ve kod doğrulama için mevcut pepper korunmalıdır. Test öğrencileri için `api/provision_codes.py` betiği kullanılabilir. Veritabanı erişimi yalnızca Edge Function'ın service role anahtarıyla yapılır.
-4. Test projesinde `supabase/functions/tarihiz-api/index.ts` dosyasını `tarihiz-api` olarak kurun. Bu işlev kendi anonim oturumunu doğruladığı için **yalnız bu işlevde** ağ geçidinin legacy JWT doğrulamasını kapatın. `config.js` içindeki `apiBase` değerini test işlevinin tam HTTPS adresine ayarlayın. Yerel varsayılan yerel Supabase'e yönelir. Depo kökünden statik sunucu çalıştırıp `/platform-v3/` sayfasını açın. Bu dal dağıtım yapmaz.
-5. Pilot öncesinde gerçek belgeleri ve künyelerini, katılım kodlarını, model erişimini ve mobil görünümü test projesinde deneyin. İki kod ve iki konu ile kayıt yalıtımını, sohbeti, yenileme sonrası devam etmeyi ve tamamlanan yanıtlardaki kilidi kontrol edin.
+3. Test projesinin Edge Secrets alanında `GEMINI_API_KEY`, `GEMINI_MODEL`, `CODE_PEPPER` ve arayüzün origin değerini içeren `ALLOWED_ORIGINS` ayarlayın. Oturum ve kod doğrulama için mevcut pepper korunmalıdır. Kodsuz giriş için `ANONYMOUS_ENTRY_ENABLED=true` ekleyin. `api/provision_codes.py` eski kodlu akış için korunmuştur. Veritabanı erişimi yalnızca Edge Function'ın service role anahtarıyla yapılır.
+4. Test projesinde `supabase/functions/tarihiz-api/index.ts` dosyasını `tarihiz-api` olarak kurun. Bu işlev kendi anonim oturumunu doğruladığı için **yalnız bu işlevde** ağ geçidinin legacy JWT doğrulamasını kapatın. `config.js` içindeki `apiBase` değerini test işlevinin tam HTTPS adresine ayarlayın. Mevcut config.js çalışan tarihiz-sade-test işlevine yönelir. Depo kökünden statik sunucu çalıştırıp `/platform-v3/` sayfasını açın. Bu dal dağıtım yapmaz.
+5. Pilot öncesinde gerçek belgeleri ve künyelerini, anonim oturumu, model erişimini ve mobil görünümü test projesinde deneyin. İki ayrı tarayıcı ve iki konu ile kayıt yalıtımını, sohbeti, yenileme sonrası devam etmeyi ve tamamlanan yanıtlardaki kilidi kontrol edin.
 
 ## Araştırma kayıtları
 
